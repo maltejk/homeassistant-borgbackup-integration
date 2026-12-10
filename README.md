@@ -7,7 +7,7 @@ A Home Assistant custom integration that registers a **BorgBackup backup agent**
 Home Assistant's native backup UI to the [BorgBackup Add-on](https://github.com/maltejk/homeassistant-borgbackup-app)
 via a local HTTP API.
 
-This is AI generated code. Please find the instructions in [copilot-instructions.md](.github/copilot-instructions.md).
+This is AI generated code.
 
 ---
 
