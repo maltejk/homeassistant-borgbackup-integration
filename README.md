@@ -126,6 +126,15 @@ Supervisor. For external Docker hosts, use the actual IP or hostname.
 Use **Reconfigure** to enter the new key, or check the add-on log for the generated
 key.
 
+**Repair issues (Settings → System → Repairs)** — When a Borg command in the add-on
+fails (repository locked, unreachable, SSH key rejected, host key changed, wrong
+passphrase, timeout), the integration raises a repair issue that names the cause and
+shows Borg's output. It disappears by itself after the next successful backup
+operation. A **locked repository** (usually a stale lock after an interrupted backup)
+can be fixed right from the issue: confirm, and the add-on runs `borg break-lock`.
+Only do this when no other machine is using the repository at that moment. Requires
+add-on 2.2.0 or newer.
+
 **Backups not appearing** — The backup list is cached for up to 5 minutes. Wait a
 moment or check the HA log for errors.
 

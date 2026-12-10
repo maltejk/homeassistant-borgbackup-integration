@@ -21,6 +21,7 @@ from homeassistant.exceptions import (
 
 from custom_components.borgbackup import (
     AddonAuthError,
+    AddonBorgError,
     AddonConnectionError,
     AddonError,
     AddonNotFoundError,
@@ -130,6 +131,34 @@ class TestRaiseForStatus:
         client = BorgAddonClient(hass=_make_hass(), **sample_config)
         with pytest.raises(AddonServerError):
             client._raise_for_status(500)
+
+    def test_500_with_borg_json_raises_borg_error(self, sample_config):
+        client = BorgAddonClient(hass=_make_hass(), **sample_config)
+        body = (
+            '{"error": "repo_locked", "message": "locked", '
+            '"detail": "Failed to create/acquire the lock"}'
+        )
+        with pytest.raises(AddonBorgError) as err:
+            client._raise_for_status(500, body)
+        assert err.value.code == "repo_locked"
+        assert err.value.message == "locked"
+        assert err.value.detail == "Failed to create/acquire the lock"
+        assert isinstance(err.value, AddonServerError)
+
+    def test_500_with_unknown_code_maps_to_unknown(self, sample_config):
+        client = BorgAddonClient(hass=_make_hass(), **sample_config)
+        with pytest.raises(AddonBorgError) as err:
+            client._raise_for_status(500, '{"error": "something_new"}')
+        assert err.value.code == "unknown"
+
+    @pytest.mark.parametrize("body", ["", "Internal Server Error", "[1]", '{"x": 1}'])
+    def test_500_without_borg_json_raises_plain_server_error(
+        self, sample_config, body
+    ):
+        client = BorgAddonClient(hass=_make_hass(), **sample_config)
+        with pytest.raises(AddonServerError) as err:
+            client._raise_for_status(500, body)
+        assert not isinstance(err.value, AddonBorgError)
 
     def test_200_does_not_raise(self, sample_config):
         client = BorgAddonClient(hass=_make_hass(), **sample_config)
@@ -509,6 +538,60 @@ class TestDeleteBackup:
         ):
             with pytest.raises(AddonConnectionError):
                 await client.delete_backup("bkp1")
+
+
+class TestBreakLock:
+    """Tests for BorgAddonClient.break_lock."""
+
+    async def test_success_posts_to_break_lock(self, sample_config):
+        client = BorgAddonClient(hass=_make_hass(), **sample_config)
+        mock_session = MagicMock()
+        mock_session.post = AsyncMock(return_value=_make_mock_response(204))
+        with patch(
+            "custom_components.borgbackup.async_get_clientsession",
+            return_value=mock_session,
+        ):
+            await client.break_lock()
+        url = mock_session.post.call_args.args[0]
+        assert url == "http://local-borgbackup:8774/api/repo/break-lock"
+        assert mock_session.post.call_args.kwargs["headers"] == client._headers()
+
+    async def test_borg_failure_raises_borg_error(self, sample_config):
+        client = BorgAddonClient(hass=_make_hass(), **sample_config)
+        mock_session = MagicMock()
+        mock_session.post = AsyncMock(
+            return_value=_make_mock_response(
+                500, text_data='{"error": "connection_failed"}'
+            )
+        )
+        with patch(
+            "custom_components.borgbackup.async_get_clientsession",
+            return_value=mock_session,
+        ):
+            with pytest.raises(AddonBorgError):
+                await client.break_lock()
+
+    async def test_old_addon_without_endpoint_raises(self, sample_config):
+        client = BorgAddonClient(hass=_make_hass(), **sample_config)
+        mock_session = MagicMock()
+        mock_session.post = AsyncMock(return_value=_make_mock_response(405))
+        with patch(
+            "custom_components.borgbackup.async_get_clientsession",
+            return_value=mock_session,
+        ):
+            with pytest.raises(AddonError):
+                await client.break_lock()
+
+    async def test_network_error_raises_connection_error(self, sample_config):
+        client = BorgAddonClient(hass=_make_hass(), **sample_config)
+        mock_session = MagicMock()
+        mock_session.post = AsyncMock(side_effect=aiohttp.ClientError("gone"))
+        with patch(
+            "custom_components.borgbackup.async_get_clientsession",
+            return_value=mock_session,
+        ):
+            with pytest.raises(AddonConnectionError):
+                await client.break_lock()
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-10
+
+### Added
+
+- **Repair issues for Borg failures.** When the add-on (2.2.0+) reports a
+  classified Borg error (`repo_locked`, `connection_failed`, `ssh_auth_failed`,
+  `host_key_changed`, `passphrase_incorrect`, `timeout`, `unknown`), the
+  integration raises a repair issue in Settings → Repairs explaining the cause,
+  with Borg's output and what to do. The backup UI error names the cause too,
+  instead of "unexpected error". The issue clears itself after the next
+  successful call to the add-on.
+- **"Repository is locked" fix flow.** After a warning to make sure no other
+  machine is using the repository, the user can break a stale lock from the
+  repair issue; the integration calls the add-on's new
+  `POST /api/repo/break-lock`.
+
 ## [2.1.0] - 2026-09-22
 
 ### Fixed
