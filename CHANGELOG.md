@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Brand icon and logo.** `custom_components/borgbackup/brand/` ships
+  `icon.png`/`logo.png` (plus `@2x` and `dark_logo` variants), so Home Assistant
+  2026.3+ shows the BorgBackup icon in Settings → Integrations, on the
+  integration page and in the backup locations list instead of the generic
+  placeholder. Older versions keep showing the placeholder. SVG sources live in
+  `assets/`.
+
 ## [2.2.0] - 2026-12-10
 
 ### Added
