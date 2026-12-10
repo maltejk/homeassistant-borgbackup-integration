@@ -64,6 +64,70 @@
     },
     "addon_error": {
       "message": "The BorgBackup add-on returned an unexpected error."
+    },
+    "repo_locked": {
+      "message": "The Borg repository is locked. See Settings → Repairs to fix it."
+    },
+    "connection_failed": {
+      "message": "The BorgBackup add-on could not reach the Borg repository. See Settings → Repairs."
+    },
+    "ssh_auth_failed": {
+      "message": "The Borg repository host rejected the SSH key. See Settings → Repairs."
+    },
+    "host_key_changed": {
+      "message": "The Borg repository host key changed. See Settings → Repairs."
+    },
+    "passphrase_incorrect": {
+      "message": "The Borg repository passphrase is incorrect. See Settings → Repairs."
+    },
+    "timeout": {
+      "message": "A Borg command timed out. See Settings → Repairs."
+    },
+    "unknown": {
+      "message": "A Borg command failed. See Settings → Repairs."
+    }
+  },
+  "issues": {
+    "repo_locked": {
+      "title": "BorgBackup repository is locked ({title})",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Break the Borg repository lock",
+            "description": "Backups for **{title}** fail because the Borg repository is locked. This usually is a stale lock left behind by an interrupted backup (for example a dropped SSH connection).\n\nBorg reported:\n```\n{detail}\n```\n\n**Only continue if no other machine or borg process is using this repository right now** — breaking a lock that is still in use can corrupt the repository.\n\nSubmit to run `borg break-lock` in the add-on, then retry the backup."
+          }
+        },
+        "error": {
+          "break_lock_failed": "Breaking the lock failed. Check the BorgBackup add-on log."
+        },
+        "abort": {
+          "entry_not_loaded": "The BorgBackup integration entry is not loaded. Make sure the add-on is running and try again."
+        }
+      }
+    },
+    "connection_failed": {
+      "title": "BorgBackup cannot reach the repository ({title})",
+      "description": "The add-on could not connect to the Borg repository, or the connection dropped during the operation.\n\nBorg reported:\n```\n{detail}\n```\n\nCheck that the repository host is online and reachable from Home Assistant and that `repo_path` in the add-on configuration is correct. This issue clears itself after the next successful backup operation."
+    },
+    "ssh_auth_failed": {
+      "title": "BorgBackup SSH key rejected ({title})",
+      "description": "The repository host rejected the add-on's SSH key.\n\nBorg reported:\n```\n{detail}\n```\n\nMake sure the public key of the `ssh_private_key` add-on option is authorised on the repository host, then retry the backup."
+    },
+    "host_key_changed": {
+      "title": "BorgBackup repository host key changed ({title})",
+      "description": "The SSH host key of the repository server is different from the one stored by the add-on. This can mean the server was reinstalled, or that someone is intercepting the connection.\n\nBorg reported:\n```\n{detail}\n```\n\nVerify the new host key with your provider. If it is legitimate, remove the old entry from `/data/known_hosts` in the add-on (for example by reinstalling the add-on), then retry the backup."
+    },
+    "passphrase_incorrect": {
+      "title": "BorgBackup passphrase incorrect ({title})",
+      "description": "The Borg repository could not be opened with the configured passphrase.\n\nBorg reported:\n```\n{detail}\n```\n\nCorrect the `passphrase` option in the BorgBackup add-on configuration and restart the add-on."
+    },
+    "timeout": {
+      "title": "BorgBackup command timed out ({title})",
+      "description": "A Borg command did not finish in time. The repository host may be slow or unreachable, or the repository may be locked.\n\nBorg reported:\n```\n{detail}\n```\n\nCheck the repository host and the add-on log, then retry. This issue clears itself after the next successful backup operation."
+    },
+    "unknown": {
+      "title": "BorgBackup error ({title})",
+      "description": "A Borg command failed.\n\nBorg reported:\n```\n{detail}\n```\n\nCheck the BorgBackup add-on log for details. This issue clears itself after the next successful backup operation."
     }
   }
 }

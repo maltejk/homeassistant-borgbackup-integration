@@ -15,7 +15,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from homeassistant.components.backup import BackupNotFound
+from homeassistant.components.backup import BackupAgentError, BackupNotFound
+from homeassistant.helpers import issue_registry as ir
 
 from custom_components.borgbackup.backup import (
     LISTING_CACHE_SECONDS,
@@ -26,6 +27,7 @@ from custom_components.borgbackup.backup import (
 )
 from custom_components.borgbackup import (
     AddonAuthError,
+    AddonBorgError,
     AddonConnectionError,
     AddonError,
     AddonNotFoundError,
@@ -33,6 +35,7 @@ from custom_components.borgbackup import (
 from custom_components.borgbackup.const import (
     AGENT_LISTENER_KEY,
     DOMAIN,
+    borg_issue_id,
 )
 
 
@@ -53,6 +56,7 @@ def _make_agent(
     entry.title = "Test BorgBackup"
     entry.entry_id = "entry_abc"
     agent = BorgBackupAgent.__new__(BorgBackupAgent)
+    agent._hass = MagicMock()
     agent._client = mock_addon_client
     agent._entry = entry
     agent.name = entry.title
@@ -60,6 +64,16 @@ def _make_agent(
     agent._listing = {}
     agent._listing_valid_until = 0.0
     return agent
+
+
+@pytest.fixture(autouse=True)
+def mock_issue_registry():
+    """Patch repair-issue helpers so agent tests never touch a real registry."""
+    with (
+        patch.object(ir, "async_create_issue") as create,
+        patch.object(ir, "async_delete_issue") as delete,
+    ):
+        yield MagicMock(create=create, delete=delete)
 
 
 def _make_backup(backup_id: str = "bkp1") -> MagicMock:
@@ -390,3 +404,100 @@ class TestAgentModuleHelpers:
         assert cb in hass.data[AGENT_LISTENER_KEY]
         unsub()
         assert AGENT_LISTENER_KEY not in hass.data
+
+
+# ---------------------------------------------------------------------------
+# Repair issues for classified borg errors
+# ---------------------------------------------------------------------------
+
+
+class TestBorgErrorIssues:
+    """AddonBorgError → repair issue; success → issue removed."""
+
+    async def test_repo_locked_creates_fixable_issue(
+        self, mock_addon_client, mock_issue_registry
+    ):
+        mock_addon_client.list_backups = AsyncMock(
+            side_effect=AddonBorgError(
+                "repo_locked", "locked", "Failed to create/acquire the lock"
+            )
+        )
+        agent = _make_agent(mock_addon_client)
+        with pytest.raises(BackupAgentError) as err:
+            await agent.async_list_backups()
+        assert err.value.translation_key == "repo_locked"
+        mock_issue_registry.create.assert_called_once()
+        args, kwargs = mock_issue_registry.create.call_args
+        assert args[1:] == (DOMAIN, borg_issue_id("entry_abc"))
+        assert kwargs["is_fixable"] is True
+        assert kwargs["translation_key"] == "repo_locked"
+        assert kwargs["severity"] == ir.IssueSeverity.ERROR
+        assert kwargs["data"] == {
+            "entry_id": "entry_abc",
+            "detail": "Failed to create/acquire the lock",
+        }
+        assert kwargs["translation_placeholders"]["title"] == "Test BorgBackup"
+
+    async def test_connection_failed_issue_not_fixable(
+        self, mock_addon_client, mock_issue_registry
+    ):
+        mock_addon_client.upload_backup = AsyncMock(
+            side_effect=AddonBorgError("connection_failed", "conn", "")
+        )
+        agent = _make_agent(mock_addon_client)
+        with pytest.raises(BackupAgentError):
+            await agent.async_upload_backup(
+                open_stream=AsyncMock(), backup=_make_backup()
+            )
+        kwargs = mock_issue_registry.create.call_args.kwargs
+        assert kwargs["is_fixable"] is False
+        # Empty borg output falls back to the add-on's message.
+        assert kwargs["translation_placeholders"]["detail"] == "conn"
+
+    async def test_detail_truncated(self, mock_addon_client, mock_issue_registry):
+        mock_addon_client.list_backups = AsyncMock(
+            side_effect=AddonBorgError("unknown", "x", "a" * 2000 + "END")
+        )
+        agent = _make_agent(mock_addon_client)
+        with pytest.raises(BackupAgentError):
+            await agent.async_list_backups()
+        detail = mock_issue_registry.create.call_args.kwargs[
+            "translation_placeholders"
+        ]["detail"]
+        assert len(detail) == 500
+        assert detail.endswith("END")
+
+    async def test_successful_listing_clears_issue(
+        self, mock_addon_client, mock_issue_registry
+    ):
+        agent = _make_agent(mock_addon_client)
+        await agent.async_list_backups()
+        mock_issue_registry.delete.assert_called_once_with(
+            agent._hass, DOMAIN, borg_issue_id("entry_abc")
+        )
+
+    async def test_cached_listing_does_not_clear_issue(
+        self, mock_addon_client, mock_issue_registry
+    ):
+        agent = _make_agent(mock_addon_client)
+        await agent.async_list_backups()
+        await agent.async_list_backups()  # served from cache
+        assert mock_issue_registry.delete.call_count == 1
+
+    async def test_successful_upload_clears_issue(
+        self, mock_addon_client, mock_issue_registry
+    ):
+        agent = _make_agent(mock_addon_client)
+        await agent.async_upload_backup(open_stream=AsyncMock(), backup=_make_backup())
+        mock_issue_registry.delete.assert_called_once()
+
+    async def test_non_borg_error_creates_no_issue(
+        self, mock_addon_client, mock_issue_registry
+    ):
+        mock_addon_client.list_backups = AsyncMock(
+            side_effect=AddonConnectionError("down")
+        )
+        agent = _make_agent(mock_addon_client)
+        with pytest.raises(BackupAgentError):
+            await agent.async_list_backups()
+        mock_issue_registry.create.assert_not_called()

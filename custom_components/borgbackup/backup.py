@@ -16,9 +16,11 @@ from homeassistant.components.backup import (
     BackupNotFound,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 
 from . import (
     AddonAuthError,
+    AddonBorgError,
     AddonConnectionError,
     AddonError,
     AddonNotFoundError,
@@ -29,7 +31,12 @@ from .const import (
     AGENT_LISTENER_KEY,
     ARCHIVE_PREFIX,
     DOMAIN,
+    FIXABLE_BORG_ERRORS,
+    ISSUE_DATA_DETAIL,
+    ISSUE_DATA_ENTRY_ID,
+    ISSUE_DETAIL_MAX_CHARS,
     LISTING_CACHE_SECONDS,
+    borg_issue_id,
 )
 
 _LOG = logging.getLogger(__name__)
@@ -43,12 +50,24 @@ _LOG = logging.getLogger(__name__)
 def _wrap_addon_errors[T](
     fn: Callable[..., Coroutine[Any, Any, T]],
 ) -> Callable[..., Coroutine[Any, Any, T]]:
-    """Translate AddonError subclasses into BackupAgentError / BackupNotFound."""
+    """Translate AddonError subclasses into BackupAgentError / BackupNotFound.
+
+    A classified borg failure (`AddonBorgError`) is additionally raised as a
+    repair issue on the agent's config entry, so the user sees what went
+    wrong in Settings → Repairs and can act on it.
+    """
 
     @functools.wraps(fn)
     async def _inner(*a: Any, **kw: Any) -> T:
         try:
             return await fn(*a, **kw)
+        except AddonBorgError as exc:
+            if a and isinstance(a[0], BorgBackupAgent):
+                a[0]._report_borg_error(exc)
+            raise BackupAgentError(
+                translation_domain=DOMAIN,
+                translation_key=exc.code,
+            ) from exc
         except AddonNotFoundError as exc:
             raise BackupNotFound(str(exc)) from exc
         except AddonAuthError as exc:
@@ -113,6 +132,7 @@ class BorgBackupAgent(BackupAgent):
 
     def __init__(self, hass: HomeAssistant, entry: BorgEntry) -> None:
         super().__init__()
+        self._hass = hass
         self._client: BorgAddonClient = entry.runtime_data
         self._entry = entry
         self.name = entry.title
@@ -131,6 +151,7 @@ class BorgBackupAgent(BackupAgent):
         """Stream a backup archive from the Borg repository via the add-on."""
         await self._resolve(backup_id)  # raises BackupNotFound if missing
         stream = await self._client.download_backup(backup_id)
+        self._clear_borg_issue()
 
         # `_wrap_addon_errors` only covers this coroutine's own execution, not
         # the caller's later iteration of the stream it returns — translate
@@ -162,6 +183,7 @@ class BorgBackupAgent(BackupAgent):
             backup_meta=json.dumps(backup.as_dict()),
             open_stream=open_stream,
         )
+        self._clear_borg_issue()
         self._drop_cache()
 
     @_wrap_addon_errors
@@ -169,6 +191,7 @@ class BorgBackupAgent(BackupAgent):
         """Delete a backup from the Borg repository via the add-on."""
         await self._resolve(backup_id)  # raises BackupNotFound if missing
         await self._client.delete_backup(backup_id)
+        self._clear_borg_issue()
         self._drop_cache()
 
     @_wrap_addon_errors
@@ -190,6 +213,27 @@ class BorgBackupAgent(BackupAgent):
             return entry
         raise BackupNotFound(f"Backup {backup_id} not found")
 
+    @callback
+    def _report_borg_error(self, exc: AddonBorgError) -> None:
+        """Create (or replace) this entry's repair issue for a borg failure."""
+        detail = (exc.detail or exc.message)[-ISSUE_DETAIL_MAX_CHARS:]
+        ir.async_create_issue(
+            self._hass,
+            DOMAIN,
+            borg_issue_id(self._entry.entry_id),
+            is_fixable=exc.code in FIXABLE_BORG_ERRORS,
+            is_persistent=False,
+            severity=ir.IssueSeverity.ERROR,
+            translation_key=exc.code,
+            translation_placeholders={"title": self._entry.title, "detail": detail},
+            data={ISSUE_DATA_ENTRY_ID: self._entry.entry_id, ISSUE_DATA_DETAIL: detail},
+        )
+
+    @callback
+    def _clear_borg_issue(self) -> None:
+        """Remove the repair issue once the add-on talks to borg successfully."""
+        ir.async_delete_issue(self._hass, DOMAIN, borg_issue_id(self._entry.entry_id))
+
     def _drop_cache(self) -> None:
         """Force the next listing call to re-fetch from the add-on."""
         self._listing_valid_until = 0.0
@@ -201,6 +245,7 @@ class BorgBackupAgent(BackupAgent):
             return self._listing
 
         raw_backups = await self._client.list_backups()
+        self._clear_borg_issue()
         result: dict[str, AgentBackup] = {}
 
         for raw in raw_backups:

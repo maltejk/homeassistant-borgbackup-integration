@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Any
@@ -19,6 +20,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     AGENT_LISTENER_KEY,
+    BORG_ERROR_CODES,
     CONF_API_KEY,
     CONF_HOST,
     CONF_PORT,
@@ -27,6 +29,10 @@ from .const import (
     TRANSFER_SOCK_READ_TIMEOUT,
 )
 
+# Used for every call that runs borg in the add-on, not just transfers: the
+# add-on serialises borg commands and bounds them itself (its `borg_timeout`
+# option can exceed aiohttp's 300s default for slow borg servers), so a
+# fixed total deadline here would cut off a still-running list/delete.
 _TRANSFER_TIMEOUT = aiohttp.ClientTimeout(
     total=None,
     sock_connect=TRANSFER_SOCK_CONNECT_TIMEOUT,
@@ -69,6 +75,34 @@ class AddonServerError(AddonError):
     """Add-on returned an unexpected server error (HTTP 5xx)."""
 
 
+class AddonBorgError(AddonServerError):
+    """A borg command in the add-on failed with a classified error code.
+
+    Raised for a 5xx whose body is the add-on's JSON error
+    (`{"error", "message", "detail"}`); `code` is one of `BORG_ERROR_CODES`.
+    """
+
+    def __init__(self, code: str, message: str, detail: str) -> None:
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+        self.detail = detail
+
+
+def _parse_borg_error(body: str) -> AddonBorgError | None:
+    """Return the classified borg error in *body*, if the add-on sent one."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("error"), str):
+        return None
+    code = data["error"] if data["error"] in BORG_ERROR_CODES else "unknown"
+    return AddonBorgError(
+        code, str(data.get("message", "")), str(data.get("detail", ""))
+    )
+
+
 # ---------------------------------------------------------------------------
 # BorgAddonClient
 # ---------------------------------------------------------------------------
@@ -107,6 +141,8 @@ class BorgAddonClient:
         if status == 502:
             raise AddonConnectionError(f"HTTP 502: {body[:200]}")
         if status >= 500:
+            if (borg_error := _parse_borg_error(body)) is not None:
+                raise borg_error
             raise AddonServerError(f"HTTP {status}: {body[:200]}")
 
     # -- public API ----------------------------------------------------------
@@ -134,7 +170,9 @@ class BorgAddonClient:
         session = async_get_clientsession(self._hass)
         try:
             resp = await session.get(
-                f"{self._base_url}/api/backups", headers=self._headers()
+                f"{self._base_url}/api/backups",
+                headers=self._headers(),
+                timeout=_TRANSFER_TIMEOUT,
             )
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise AddonConnectionError(str(exc)) from exc
@@ -212,12 +250,31 @@ class BorgAddonClient:
             resp = await session.delete(
                 f"{self._base_url}/api/backups/{backup_id}",
                 headers=self._headers(),
+                timeout=_TRANSFER_TIMEOUT,
             )
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise AddonConnectionError(str(exc)) from exc
         if resp.status != 204:
             body = await resp.text()
             self._raise_for_status(resp.status, body)
+
+
+    async def break_lock(self) -> None:
+        """Ask the add-on to run `borg break-lock` on the repository."""
+        session = async_get_clientsession(self._hass)
+        try:
+            resp = await session.post(
+                f"{self._base_url}/api/repo/break-lock",
+                headers=self._headers(),
+                timeout=_TRANSFER_TIMEOUT,
+            )
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise AddonConnectionError(str(exc)) from exc
+        if resp.status != 204:
+            body = await resp.text()
+            self._raise_for_status(resp.status, body)
+            # 2xx other than 204, or a pre-2.2.0 add-on answering 404/405.
+            raise AddonServerError(f"HTTP {resp.status}: {body[:200]}")
 
 
 # ---------------------------------------------------------------------------
