@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repair issue; the integration calls the add-on's new
   `POST /api/repo/break-lock`.
 
+### Changed
+
+- Listing, deleting and breaking a lock no longer use aiohttp's fixed 300s
+  total timeout (same open-ended timeout as uploads/downloads, still bounded by
+  30s connect / 3600s read). The add-on bounds borg itself, and its new
+  `borg_timeout` option can exceed 300s for slow borg servers.
+
 ## [2.1.0] - 2026-09-22
 
 ### Fixed

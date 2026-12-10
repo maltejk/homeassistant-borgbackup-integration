@@ -29,6 +29,10 @@ from .const import (
     TRANSFER_SOCK_READ_TIMEOUT,
 )
 
+# Used for every call that runs borg in the add-on, not just transfers: the
+# add-on serialises borg commands and bounds them itself (its `borg_timeout`
+# option can exceed aiohttp's 300s default for slow borg servers), so a
+# fixed total deadline here would cut off a still-running list/delete.
 _TRANSFER_TIMEOUT = aiohttp.ClientTimeout(
     total=None,
     sock_connect=TRANSFER_SOCK_CONNECT_TIMEOUT,
@@ -166,7 +170,9 @@ class BorgAddonClient:
         session = async_get_clientsession(self._hass)
         try:
             resp = await session.get(
-                f"{self._base_url}/api/backups", headers=self._headers()
+                f"{self._base_url}/api/backups",
+                headers=self._headers(),
+                timeout=_TRANSFER_TIMEOUT,
             )
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise AddonConnectionError(str(exc)) from exc
@@ -244,6 +250,7 @@ class BorgAddonClient:
             resp = await session.delete(
                 f"{self._base_url}/api/backups/{backup_id}",
                 headers=self._headers(),
+                timeout=_TRANSFER_TIMEOUT,
             )
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise AddonConnectionError(str(exc)) from exc
@@ -259,6 +266,7 @@ class BorgAddonClient:
             resp = await session.post(
                 f"{self._base_url}/api/repo/break-lock",
                 headers=self._headers(),
+                timeout=_TRANSFER_TIMEOUT,
             )
         except (aiohttp.ClientError, TimeoutError) as exc:
             raise AddonConnectionError(str(exc)) from exc

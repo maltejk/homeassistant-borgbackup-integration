@@ -263,6 +263,20 @@ class TestListBackups:
             result = await client.list_backups()
         assert result == backups
 
+    async def test_has_no_total_deadline(self, sample_config):
+        """A slow borg server (add-on borg_timeout > 300s) must not be cut off."""
+        client = BorgAddonClient(hass=_make_hass(), **sample_config)
+        mock_session = MagicMock()
+        mock_session.get = AsyncMock(
+            return_value=_make_mock_response(200, json_data=[])
+        )
+        with patch(
+            "custom_components.borgbackup.async_get_clientsession",
+            return_value=mock_session,
+        ):
+            await client.list_backups()
+        assert mock_session.get.call_args.kwargs["timeout"].total is None
+
     async def test_auth_error_raised_on_401(self, sample_config):
         hass = _make_hass()
         client = BorgAddonClient(hass=hass, **sample_config)
@@ -513,6 +527,7 @@ class TestDeleteBackup:
             return_value=mock_session,
         ):
             await client.delete_backup("bkp1")  # should not raise
+        assert mock_session.delete.call_args.kwargs["timeout"].total is None
 
     async def test_404_raises_not_found(self, sample_config):
         hass = _make_hass()
@@ -554,6 +569,7 @@ class TestBreakLock:
             await client.break_lock()
         url = mock_session.post.call_args.args[0]
         assert url == "http://local-borgbackup:8774/api/repo/break-lock"
+        assert mock_session.post.call_args.kwargs["timeout"].total is None
         assert mock_session.post.call_args.kwargs["headers"] == client._headers()
 
     async def test_borg_failure_raises_borg_error(self, sample_config):
